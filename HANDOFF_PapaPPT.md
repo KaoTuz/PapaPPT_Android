@@ -133,6 +133,9 @@ Streamlit_PPT/
 - **`app.js`**：`state.base`／`state.insert`；清單項目新增 `kind:'slide'`；有原簡報時隱藏首頁磚與首頁標題欄位；依檔名／時間排序只動新項目；清除全部會一併清掉原簡報；也可在「ZIP」入口丟 .pptx 自動轉為開啟既有 PPT
 - 驗證（Playwright＋Chromium＋python-pptx）：4:3／16:9 底稿、含章節＋自訂放映的底稿、用輸出檔再次編輯（含影片頁）、刪除＋重排、30 頁 4000×3000 照片底稿（載入約 6 秒），皆能用 python-pptx 開啟，且無重複 Id、無懸空關聯、Content Types 完整
 
+- **多選與整組移動**（`app.js`）：`state.selected`（Set，存項目 id）、`selAnchor`。有選取時點縮圖改為勾選（`activateTile`）；Ctrl/Cmd 加減選、Shift 選範圍。手機長按（350ms）後若沒移動超過 6px 就放開，視為選取（`endDrag` 的 `!moved` 分支）；有移動則是拖拉。拖動「已選取」的縮圖才是整組移動（`drag.group`）：真的開始移動才把其他已選縮圖 `display:none`，放開時用註解節點當標記，依 `state.items` 順序連續插回，再由 DOM 順序重建 `state.items`。底部 `#selBar` 提供移到最前／最後／第 N 張之後（N 以目前編號計，被選項目不計入）、放大看（僅選 1 張）、刪除、取消。`removeItems` 的 `lastDeleted` 為 `[{it, idx}]` 陣列，復原依原索引由小到大放回。
+- 驗證：Playwright 桌面（Ctrl/Shift/Ctrl+A/Esc、整組拖拉、批次按鈕、刪除復原）與 CDP 觸控事件（長按放開選取、點選加選、長按已選縮圖整組拖拉、長按未選縮圖只拖自己）皆通過；**真機手感未測**。
+
 ### 4.3 原生外掛 `NativeFiles`
 
 | 方法 | 說明 |

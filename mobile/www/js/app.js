@@ -18,6 +18,7 @@
   var initialNow = new Date();
   var state = {
     items: [], seq: 0, lastDeleted: null, downloadUrl: null,
+    selected: new Set(), selAnchor: null,   // 多選：已選取的項目 id
     coverTitle: dateStr(initialNow),
     outputBase: 'PPT_' + dateStr(initialNow, true),
     thumbnailSize: 160,
@@ -481,6 +482,8 @@
     del.type = 'button'; del.className = 'tdel'; del.textContent = '✕';
     del.setAttribute('aria-label', '刪除 ' + it.name);
     thumb.appendChild(del);
+    var chk = document.createElement('span'); chk.className = 'tchk'; chk.textContent = '✓'; chk.setAttribute('aria-hidden', 'true');
+    thumb.appendChild(chk);
     var name = document.createElement('div'); name.className = 'tname'; name.textContent = it.name;
     el.appendChild(thumb); el.appendChild(name);
     it.el = el;
@@ -489,6 +492,16 @@
 
   function render() {
     var n = state.items.length, base = !!state.base;
+    var alive = {};
+    state.items.forEach(function (x) { alive[x.id] = true; });
+    state.selected.forEach(function (id) { if (!alive[id]) state.selected.delete(id); });
+    if (state.selAnchor !== null && !alive[state.selAnchor]) state.selAnchor = null;
+    var nsel = state.selected.size;
+    document.body.classList.toggle('selecting', nsel > 0);
+    $('selBar').hidden = nsel === 0;
+    $('selCount').textContent = '已選 ' + nsel + ' 張';
+    $('selView').hidden = nsel !== 1;
+    $('selAfter').max = n;
     $('step2').hidden = n === 0 && !base;
     $('makeBar').hidden = n === 0;
     $('baseBar').hidden = !base;
@@ -506,6 +519,8 @@
       var el = it.el || makeTile(it);
       grid.appendChild(el);
       el.classList.toggle('new', base && it.kind !== 'slide');
+      el.classList.toggle('selected', state.selected.has(it.id));
+      el.setAttribute('aria-pressed', state.selected.has(it.id) ? 'true' : 'false');
       el.querySelector('.num').textContent = i + 1;
       el.setAttribute('aria-label', '第 ' + (i + 1) + ' 張：' + it.name);
     });
@@ -529,22 +544,32 @@
   }
   function itemById(id) { id = Number(id); return state.items.filter(function (x) { return x.id === id; })[0]; }
 
-  function removeItem(it, silent) {
-    var idx = state.items.indexOf(it);
-    if (idx < 0) return;
-    state.items.splice(idx, 1);
-    if (it.el && it.el.parentNode) it.el.parentNode.removeChild(it.el);
-    state.lastDeleted = { it: it, idx: idx };
+  // 刪除一個或多個；復原時整批放回原位置
+  function removeItems(list, silent) {
+    var entries = list.map(function (it) { return { it: it, idx: state.items.indexOf(it) }; })
+      .filter(function (e) { return e.idx >= 0; })
+      .sort(function (a, b) { return a.idx - b.idx; });
+    if (!entries.length) return;
+    entries.forEach(function (e) {
+      state.selected.delete(e.it.id);
+      if (e.it.el && e.it.el.parentNode) e.it.el.parentNode.removeChild(e.it.el);
+    });
+    state.items = state.items.filter(function (x) { return !entries.some(function (e) { return e.it === x; }); });
+    state.lastDeleted = entries;
     hideResult();
     render();
-    if (!silent) toast('已刪除「' + it.name + '」', '復原', function () {
-      var d = state.lastDeleted;
-      if (!d) return;
-      state.items.splice(Math.min(d.idx, state.items.length), 0, d.it);
-      state.lastDeleted = null;
-      render();
-    });
+    if (!silent) {
+      var label = entries.length === 1 ? '「' + entries[0].it.name + '」' : ' ' + entries.length + ' 張';
+      toast('已刪除' + label, '復原', function () {
+        var d = state.lastDeleted;
+        if (!d) return;
+        d.forEach(function (e) { state.items.splice(Math.min(e.idx, state.items.length), 0, e.it); });
+        state.lastDeleted = null;
+        render();
+      });
+    }
   }
+  function removeItem(it, silent) { removeItems([it], silent); }
   function freeItem(it) { if (it.thumbUrl) URL.revokeObjectURL(it.thumbUrl); }
 
   function closeAddMoreMenu() {
@@ -584,6 +609,7 @@
     if (!confirm(msg)) return;
     state.items.forEach(function (it) { freeItem(it); if (it.el) it.el.remove(); });
     state.items = []; state.lastDeleted = null; state.base = null;
+    state.selected.clear(); state.selAnchor = null;
     hideResult(); render();
     if (NativeFiles) NativeFiles.clearCache().catch(function () {});
   });
@@ -603,8 +629,52 @@
     $('thumbnailSizeText').textContent = state.thumbnailSize + 'px';
   });
 
-  // 點一下：預覽；✕：刪除
+  // ───────── 多選 ─────────
+  function selectedItems() { return state.items.filter(function (x) { return state.selected.has(x.id); }); }
+  function clearSelection() {
+    if (!state.selected.size) return;
+    state.selected.clear(); state.selAnchor = null; render();
+  }
+  function toggleSelect(it) {
+    if (state.selected.has(it.id)) state.selected.delete(it.id); else state.selected.add(it.id);
+    state.selAnchor = it.id;
+    render();
+  }
+  function selectRange(it) {
+    var a = state.items.findIndex(function (x) { return x.id === state.selAnchor; });
+    var b = state.items.indexOf(it);
+    if (a < 0) { state.selected.add(it.id); state.selAnchor = it.id; render(); return; }
+    for (var i = Math.min(a, b); i <= Math.max(a, b); i++) state.selected.add(state.items[i].id);
+    render();
+  }
+  function selectAll() {
+    state.items.forEach(function (x) { state.selected.add(x.id); });
+    render();
+  }
+  // 整組移動：被選的項目保持彼此原本的順序
+  function moveSelected(where, n) {
+    var members = selectedItems();
+    if (!members.length) return;
+    var rest = state.items.filter(function (x) { return !state.selected.has(x.id); });
+    var at;
+    if (where === 'front') at = 0;
+    else if (where === 'end') at = rest.length;
+    else {
+      n = Math.max(0, Math.min(state.items.length, Math.floor(Number(n) || 0)));
+      at = state.items.slice(0, n).filter(function (x) { return !state.selected.has(x.id); }).length;
+    }
+    state.items = rest.slice(0, at).concat(members, rest.slice(at));
+    hideResult(); render();
+    toast('已把 ' + members.length + ' 張移到第 ' + (at + 1) + (members.length > 1 ? '～' + (at + members.length) : '') + ' 張');
+  }
+
+  // 點一下：預覽（有選取時改為勾選）；Ctrl/Cmd＋點：加減選；Shift＋點：選範圍；✕：刪除
   var suppressClickUntil = 0;
+  function activateTile(it, e) {
+    if (e && e.shiftKey) selectRange(it);
+    else if ((e && (e.ctrlKey || e.metaKey)) || state.selected.size) toggleSelect(it);
+    else openModal(it);
+  }
   grid.addEventListener('click', function (e) {
     if (Date.now() < suppressClickUntil) return;
     var tile = e.target.closest('.tile[data-id]');
@@ -612,13 +682,30 @@
     var it = itemById(tile.dataset.id);
     if (!it) return;
     if (e.target.closest('.tdel')) { removeItem(it); return; }
-    openModal(it);
+    activateTile(it, e);
   });
   grid.addEventListener('keydown', function (e) {
     var tile = e.target.closest && e.target.closest('.tile[data-id]');
-    if (tile && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openModal(itemById(tile.dataset.id)); }
+    if (tile && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); activateTile(itemById(tile.dataset.id), e); }
   });
   grid.addEventListener('contextmenu', function (e) { if (e.target.closest('.tile')) e.preventDefault(); });
+
+  document.addEventListener('keydown', function (e) {
+    var tag = e.target && e.target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || $('step2').hidden || !$('modal').hidden) return;
+    if ((e.ctrlKey || e.metaKey) && (e.key === 'a' || e.key === 'A')) { e.preventDefault(); selectAll(); }
+    else if (e.key === 'Escape') clearSelection();
+  });
+  $('selFront').addEventListener('click', function () { moveSelected('front'); });
+  $('selEnd').addEventListener('click', function () { moveSelected('end'); });
+  $('selGo').addEventListener('click', function () {
+    var v = $('selAfter').value;
+    if (v === '' || !(Number(v) >= 0)) { toast('請輸入要放在第幾張之後'); return; }
+    moveSelected('after', v);
+  });
+  $('selView').addEventListener('click', function () { var s = selectedItems(); if (s.length === 1) openModal(s[0]); });
+  $('selDel').addEventListener('click', function () { removeItems(selectedItems()); });
+  $('selClear').addEventListener('click', clearSelection);
 
   // ───────── 拖拉排序（手機長按、電腦直接拖） ─────────
   var pending = null, drag = null, lastPt = null, rafId = 0;
@@ -632,10 +719,17 @@
     ghost.style.width = r.width + 'px'; ghost.style.height = r.height + 'px';
     ghost.style.left = r.left + 'px'; ghost.style.top = r.top + 'px';
     ghost.style.transform = 'scale(1.06)';
+    // 拖動已被選取的縮圖 ＝ 整組一起移動
+    var group = state.selected.size > 1 && state.selected.has(Number(tile.dataset.id)) ? selectedItems() : null;
+    if (group) {
+      var badge = document.createElement('span');
+      badge.className = 'gcount'; badge.textContent = group.length;
+      ghost.querySelector('.thumb').appendChild(badge);
+    }
     document.body.appendChild(ghost);
     tile.classList.add('placeholder');
     document.body.classList.add('dragging');
-    drag = { tile: tile, ghost: ghost, dx: x - r.left, dy: y - r.top };
+    drag = { tile: tile, ghost: ghost, dx: x - r.left, dy: y - r.top, sx: x, sy: y, moved: false, group: group, hidden: [] };
     lastPt = { x: x, y: y };
     if (navigator.vibrate) { try { navigator.vibrate(30); } catch (e) { /* ignore */ } }
     rafId = requestAnimationFrame(autoScroll);
@@ -643,6 +737,16 @@
   function moveDrag(x, y) {
     if (!drag) return;
     lastPt = { x: x, y: y };
+    if (!drag.moved) {
+      if (Math.hypot(x - drag.sx, y - drag.sy) <= 6) return;
+      drag.moved = true;
+      if (drag.group) {
+        // 真的開始移動才把其他已選的縮圖收起來
+        drag.group.forEach(function (it) {
+          if (it.el && it.el !== drag.tile) { it.el.style.display = 'none'; drag.hidden.push(it.el); }
+        });
+      }
+    }
     drag.ghost.style.left = (x - drag.dx) + 'px';
     drag.ghost.style.top = (y - drag.dy) + 'px';
     var under = document.elementFromPoint(x, y);
@@ -656,13 +760,27 @@
   function endDrag() {
     cancelAnimationFrame(rafId);
     if (!drag) return;
-    drag.ghost.remove();
-    drag.tile.classList.remove('placeholder');
+    var d = drag;
+    drag = null;
+    d.ghost.remove();
+    d.tile.classList.remove('placeholder');
     document.body.classList.remove('dragging');
+    suppressClickUntil = Date.now() + 400;
+    if (!d.moved) {
+      // 長按後沒有移動就放開：選取這一張（之後點其他張可加選）
+      var it0 = itemById(d.tile.dataset.id);
+      if (it0 && !state.selected.has(it0.id)) { state.selected.add(it0.id); state.selAnchor = it0.id; }
+      render();
+      return;
+    }
+    if (d.group) {
+      var marker = document.createComment('drop');
+      grid.insertBefore(marker, d.tile);
+      d.group.forEach(function (it) { if (it.el) { it.el.style.display = ''; grid.insertBefore(it.el, marker); } });
+      grid.removeChild(marker);
+    }
     var order = Array.prototype.map.call(grid.querySelectorAll('.tile[data-id]'), function (el) { return itemById(el.dataset.id); });
     state.items = order.filter(Boolean);
-    drag = null;
-    suppressClickUntil = Date.now() + 400;
     hideResult();
     render();
   }

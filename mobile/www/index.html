@@ -50,7 +50,7 @@
     <!-- 步驟 2 -->
     <section class="card" id="step2" hidden>
       <h2><span class="stepnum">2</span>檢視與調整順序</h2>
-      <p class="hint strong">👆 <b>按住</b>縮圖約半秒，感覺震動後<b>拖到</b>想要的位置放開。<br>點一下縮圖可以放大看，也能用按鈕移動。</p>
+      <p class="hint strong">👆 <b>按住</b>縮圖約半秒，感覺震動後<b>拖到</b>想要的位置放開。<br>點一下縮圖可以放大看，也能用按鈕移動。<br>🔲 <b>一次移動多張</b>：手機<b>按住後不要動直接放開</b>就會選取，再點其他張加選；電腦按住 <b>Ctrl</b> 或 <b>Shift</b> 再點縮圖。選好後拖動其中一張，整組一起移動。</p>
       <div class="toolbar">
         <span id="countText" class="count" aria-live="polite"></span>
         <div class="tb-btns">
@@ -116,6 +116,22 @@
     </section>
     <div class="spacer"></div>
   </main>
+
+  <!-- 多選操作列 -->
+  <div class="selbar" id="selBar" hidden role="toolbar" aria-label="已選取投影片的操作">
+    <div class="sel-top">
+      <b id="selCount"></b>
+      <span class="sel-tip">點縮圖加選／取消，拖動任一張＝整組移動</span>
+    </div>
+    <div class="sel-btns">
+      <button type="button" id="selFront">⏮ 移到最前</button>
+      <button type="button" id="selEnd">移到最後 ⏭</button>
+      <span class="sel-after">第 <input type="number" id="selAfter" min="0" step="1" inputmode="numeric" aria-label="移到第幾張之後"> 張之後 <button type="button" id="selGo">移過去</button></span>
+      <button type="button" id="selView">🔍 放大看</button>
+      <button type="button" class="danger" id="selDel">🗑 刪除</button>
+      <button type="button" id="selClear">取消選取</button>
+    </div>
+  </div>
 
   <!-- 底部固定：製作按鈕 -->
   <div class="makebar" id="makeBar" hidden>
