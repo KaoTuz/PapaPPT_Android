@@ -1,0 +1,42 @@
+/* 歸檔頁與管理者設定視窗 */
+.appbar .back{margin-left:auto;color:#fff;text-decoration:none;border:2px solid rgba(255,255,255,.6);border-radius:12px;
+  padding:8px 12px;font-size:.9rem;white-space:nowrap}
+.appbar a.archive-link{margin-left:auto;color:#fff;text-decoration:none;border:2px solid rgba(255,255,255,.6);border-radius:12px;
+  padding:8px 12px;font-size:.9rem;white-space:nowrap}
+.appbar a:focus-visible{outline:3px solid #fff}
+
+.adminbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;background:#EEF5EA;border-color:#C9DDBF}
+.admin-btns{display:flex;gap:8px}
+.up-title{margin:12px 0}
+.up-title input{width:100%;min-height:48px;padding:8px 10px;border:2px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);font:inherit}
+.up-progress{margin:12px 0}
+.up-go:disabled{opacity:.4;box-shadow:none}
+#uploadCard .pick{width:100%}
+#uploadCard .pick b{overflow-wrap:anywhere}
+
+.search input{width:100%;min-height:52px;padding:8px 14px;border:2px solid var(--line);border-radius:14px;background:#fff;color:var(--ink);font:inherit}
+.status{color:var(--muted);margin:10px 4px;min-height:1.5em}
+.decks{display:grid;gap:12px}
+.deck{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;background:var(--card);
+  border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;box-shadow:0 1px 3px rgba(80,60,40,.06)}
+.deck-info{flex:1 1 260px;min-width:0}
+.deck-title{margin:0;font-size:1.2rem;overflow-wrap:anywhere}
+.deck-meta{margin:4px 0 0;color:var(--muted);font-size:.9rem}
+.deck-btns{display:flex;flex-wrap:wrap;gap:8px;flex:1 1 260px;justify-content:flex-end}
+.deck-btns button{min-height:52px;padding:8px 16px;border-radius:12px;border:2px solid var(--line);background:#FFFCF7;font-weight:bold}
+.deck-btns .dl{flex:1 1 140px;background:var(--ok);border-color:var(--ok);color:#fff;font-size:1.1rem}
+.deck-btns .dl:active{transform:scale(.98)}
+.deck-btns button:disabled{opacity:.4}
+.foot{text-align:center;margin:24px 0 40px}
+.linkbtn{background:none;border:none;color:var(--muted);text-decoration:underline;min-height:44px}
+
+.tok-box{max-width:520px}
+.tok-box h2{margin:0 0 8px;font-size:1.2rem}
+.tok-steps{margin:8px 0;padding-left:22px;font-size:.95rem}
+.tok-box input{width:100%;min-height:48px;padding:8px 10px;margin:8px 0;border:2px solid var(--line);border-radius:10px;font:inherit}
+.tok-status{min-height:1.5em;margin:4px 0 10px;font-size:.95rem;overflow-wrap:anywhere}
+.tok-btns{display:flex;flex-wrap:wrap;gap:8px}
+.tok-btns button{flex:1 1 120px;min-height:48px;border-radius:12px;border:2px solid var(--line);background:#FFFCF7;font-weight:bold}
+.tok-btns .tok-save{background:var(--ok);border-color:var(--ok);color:#fff}
+.tok-btns button:disabled{opacity:.5}
+body.archive .toast{bottom:calc(24px + env(safe-area-inset-bottom))}

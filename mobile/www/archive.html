@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#8A4B22">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src https://api.github.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>投影片歸檔</title>
+  <link rel="icon" href="img/icon.png">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/archive.css">
+</head>
+<body class="archive">
+  <header class="appbar">
+    <img src="img/icon.png" alt="" class="appicon">
+    <div>
+      <h1>投影片歸檔</h1>
+      <p>點「下載」就能拿到投影片，不用登入</p>
+    </div>
+    <a class="back" href="index.html">← 製作投影片</a>
+  </header>
+
+  <main>
+    <section class="card adminbar" id="adminBar" hidden>
+      <b>🔑 管理者模式</b>
+      <div class="admin-btns">
+        <button type="button" class="tb" id="btnShowUpload">☁️ 上傳投影片</button>
+      </div>
+    </section>
+
+    <section class="card" id="uploadCard" hidden>
+      <h2>☁️ 上傳投影片到歸檔</h2>
+      <input type="file" id="upFile" accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" hidden>
+      <button type="button" class="pick" id="btnPickFile">
+        <span class="pick-ico" aria-hidden="true">📂</span>
+        <span><b id="pickText">選擇 .pptx 檔案</b><small id="pickSize">單檔建議 1 GB 以下</small></span>
+      </button>
+      <label class="field up-title">
+        <span>顯示名稱</span>
+        <input type="text" id="upTitle" maxlength="120" autocomplete="off">
+      </label>
+      <p class="hint strong">⚠️ 歸檔是<b>公開</b>的，任何人都能下載。請勿上傳不想公開的內容。</p>
+      <div class="up-progress" id="upProgress" hidden>
+        <div class="bar"><div id="upBar"></div></div>
+        <p class="hint" id="upText"></p>
+      </div>
+      <button type="button" class="primary up-go" id="btnUpload" disabled>上傳</button>
+    </section>
+
+    <div class="search">
+      <input type="search" id="search" placeholder="🔍 搜尋投影片名稱" aria-label="搜尋投影片名稱" autocomplete="off">
+    </div>
+    <p class="status" id="status" role="status" aria-live="polite">讀取中…</p>
+    <div class="decks" id="decks"></div>
+
+    <footer class="foot">
+      <button type="button" class="linkbtn" id="btnAdmin">管理者設定</button>
+    </footer>
+  </main>
+
+  <div class="toast" id="toast" hidden><span id="toastText"></span></div>
+
+  <script src="js/config.js"></script>
+  <script src="js/archiver.js"></script>
+  <script src="js/tokenui.js"></script>
+  <script src="js/archive.js"></script>
+</body>
+</html>

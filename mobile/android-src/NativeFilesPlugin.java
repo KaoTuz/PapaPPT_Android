@@ -236,6 +236,25 @@ public class NativeFilesPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void openUrl(PluginCall call) {
+        try {
+            String url = call.getString("url", "");
+            if (!url.startsWith("https://")) {
+                call.reject("只能開啟 https 網址。");
+                return;
+            }
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getActivity().startActivity(i);
+            call.resolve();
+        } catch (ActivityNotFoundException e) {
+            call.reject("手機上找不到可以開啟網頁的 App。");
+        } catch (Exception e) {
+            call.reject("開啟失敗：" + e.getMessage(), e);
+        }
+    }
+
+    @PluginMethod
     public void shareFile(PluginCall call) {
         try {
             Intent i = new Intent(Intent.ACTION_SEND);

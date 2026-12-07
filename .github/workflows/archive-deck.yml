@@ -1,0 +1,69 @@
+name: Archive deck
+
+# 歸檔頁上傳的投影片會被切成多個 git blob，再由這個 workflow 接回 .pptx 並建立 Release。
+# 由歸檔頁以 repository_dispatch（event_type: papa-archive）觸發，需要有 Contents 寫入權限的金鑰。
+on:
+  repository_dispatch:
+    types: [papa-archive]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: archive-deck
+  cancel-in-progress: false
+
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PAYLOAD: ${{ toJSON(github.event.client_payload) }}
+    steps:
+      - name: Validate payload
+        run: |
+          set -euo pipefail
+          tag=$(jq -r '.tag // ""' <<<"$PAYLOAD")
+          asset=$(jq -r '.asset // ""' <<<"$PAYLOAD")
+          size=$(jq -r '.size // ""' <<<"$PAYLOAD")
+          [[ $tag =~ ^deck-[0-9]{8}-[0-9]{6}$ ]] || { echo "bad tag"; exit 1; }
+          [[ $asset =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,89}\.pptx$ ]] || { echo "bad asset name"; exit 1; }
+          [[ $size =~ ^[0-9]+$ && $size -le 1992294400 ]] || { echo "bad size"; exit 1; }
+          n=$(jq '.blobs | length' <<<"$PAYLOAD")
+          [[ $n -ge 1 && $n -le 100 ]] || { echo "bad blob count"; exit 1; }
+          jq -e '.blobs | all(type == "string" and test("^[0-9a-f]{40}$"))' <<<"$PAYLOAD" >/dev/null || { echo "bad blob sha"; exit 1; }
+
+      - name: Assemble file and create release
+        run: |
+          set -euo pipefail
+          tag=$(jq -r '.tag' <<<"$PAYLOAD")
+          asset=$(jq -r '.asset' <<<"$PAYLOAD")
+          size=$(jq -r '.size' <<<"$PAYLOAD")
+          title=$(jq -r '.title // ""' <<<"$PAYLOAD")
+          title=${title:0:120}
+          [[ -n "${title//[[:space:]]/}" ]] || title="PPT"
+          slides=$(jq -r '(.slides // 0) | if type == "number" and . > 0 and . < 100000 then floor else 0 end' <<<"$PAYLOAD")
+          source=$(jq -r 'if .source == "upload" then "upload" else "papa" end' <<<"$PAYLOAD")
+
+          : > "$asset"
+          for sha in $(jq -r '.blobs[]' <<<"$PAYLOAD"); do
+            curl -fsSL --retry 3 --retry-all-errors \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github.raw+json" \
+              -o part.bin "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/git/blobs/$sha"
+            cat part.bin >> "$asset"
+            rm -f part.bin
+          done
+
+          actual=$(stat -c%s "$asset")
+          [[ $actual -eq $size ]] || { echo "size mismatch: expected $size, got $actual"; exit 1; }
+          unzip -tq "$asset" >/dev/null || { echo "not a valid pptx/zip"; exit 1; }
+
+          meta=$(jq -nc --argjson s "$slides" --arg src "$source" \
+            'if $s > 0 then {v:1, source:$src, slides:$s} else {v:1, source:$src} end')
+          notes=$(printf '<!--papa:%s-->\n由 Papa PPT 歸檔。' "$meta")
+
+          gh release create "$tag" "./$asset" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "$title" --notes "$notes" --latest=false

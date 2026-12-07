@@ -49,8 +49,21 @@ npx cap sync android
 npx cap open android      # 在 Android Studio 中執行 Build > Build APK
 ```
 
+## 投影片歸檔頁（`archive.html`）
+投影片存放在本 repo 的 **GitHub Release**（一份投影片＝一個 Release，附件是 `.pptx`，單檔上限 2 GB）。歸檔頁用 GitHub API 即時讀取清單，上傳後不用重新部署，**任何人點「下載」都不用登入**。
+
+- 前置條件：repo 必須是 **Public**，且 Settings → Pages 的 Source 設為 **GitHub Actions**（`deploy-pages.yml` 會把 `mobile/www` 一併部署）。網址為 `https://<帳號>.github.io/<repo>/archive.html`
+- 設定位置：`www/js/config.js`（`owner`、`repo`）
+- **上傳／刪除只有管理者能做**：在歸檔頁最下方按「管理者設定」，貼上 GitHub **Fine-grained personal access token**（只選本 repo，Contents 設為 Read and write）。金鑰只存在該裝置的 localStorage，其他人只能瀏覽與下載。請勿在公用電腦使用
+- 兩種上傳方式：① 製作完成後按「☁️ 上傳歸檔」；② 歸檔頁的「☁️ 上傳投影片」選任一 `.pptx`
+- 上傳原理：GitHub 的附件上傳端點不允許網頁直接上傳，所以網頁會把檔案分塊傳到 repo，再由 `.github/workflows/archive-deck.yml`（**必須已在 main 分支**）組裝成 Release，約需 1～3 分鐘；到 Actions 頁面的 **Archive deck** 可查看進度或失敗原因
+- 備援：也可以直接到 GitHub 網頁的 Releases 手動建立 tag 為 `deck-…` 且已發佈的 Release 並拖入 `.pptx`，歸檔頁會自動列出
+- 歸檔內容是**公開**的；Release 的 tag 為 `deck-YYYYMMDD-HHMMSS`，歸檔頁只列出這類 Release，不會混入 APK 等其他 Release
+- 附件檔名會轉成英數字（GitHub 會改掉中文檔名），中文名稱存在 Release 標題
+- 大檔（接近 1 GB）上傳需要穩定網路，建議用 Wi-Fi；每一塊失敗會自動重試，整份失敗可直接重新上傳（不會出現半成品）
+
 ## 注意事項
-- 照片和影片都在手機上處理，不會上傳到網路
+- 照片和影片都在手機上處理，不會上傳到網路；只有按下「上傳歸檔」才會上傳該份投影片
 - 影片很大時（例如合計超過 500 MB），舊手機可能會記憶體不足，建議分批製作
 - 手機直拍照片如果帶有 EXIF 旋轉資訊，會自動轉正；WEBP 會轉成 JPEG，以確保 PowerPoint 能正常顯示
 - 少數 HEVC（H.265）編碼的 MP4 在手機上無法預覽縮圖，但仍會放進投影片；能不能在 PowerPoint 播放，取決於播放的電腦

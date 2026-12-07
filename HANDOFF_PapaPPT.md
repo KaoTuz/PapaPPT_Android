@@ -136,6 +136,17 @@ Streamlit_PPT/
 - **多選與整組移動**（`app.js`）：`state.selected`（Set，存項目 id）、`selAnchor`。有選取時點縮圖改為勾選（`activateTile`）；Ctrl/Cmd 加減選、Shift 選範圍。手機長按（350ms）後若沒移動超過 6px 就放開，視為選取（`endDrag` 的 `!moved` 分支）；有移動則是拖拉。拖動「已選取」的縮圖才是整組移動（`drag.group`）：真的開始移動才把其他已選縮圖 `display:none`，放開時用註解節點當標記，依 `state.items` 順序連續插回，再由 DOM 順序重建 `state.items`。底部 `#selBar` 提供移到最前／最後／第 N 張之後（N 以目前編號計，被選項目不計入）、放大看（僅選 1 張）、刪除、取消。`removeItems` 的 `lastDeleted` 為 `[{it, idx}]` 陣列，復原依原索引由小到大放回。
 - 驗證：Playwright 桌面（Ctrl/Shift/Ctrl+A/Esc、整組拖拉、批次按鈕、刪除復原）與 CDP 觸控事件（長按放開選取、點選加選、長按已選縮圖整組拖拉、長按未選縮圖只拖自己）皆通過；**真機手感未測**。
 
+### 4.2c 投影片歸檔（新增）
+- 需求：歸檔頁存放投影片，免登入下載；可自行上傳；製作頁產生後可手動「☁️ 上傳歸檔」。使用者已確認：只有管理者上傳（A 方案，金鑰貼在裝置上）、repo 公開且接受內容公開、手動按鈕上傳、頁面含管理者刪除。**B 方案（任何人上傳，需 Cloudflare Worker 代理）留待升級**。
+- 儲存：一份投影片＝一個 GitHub Release（tag `deck-YYYYMMDD-HHmmss`，附件 `.pptx`，body 內 `<!--papa:{"v":1,"slides":N,"source":"papa|upload"}-->`）。刪除＝刪 Release＋tag。
+- **上傳機制（重要）**：`uploads.github.com`（Release 附件上傳端點）**不支援 CORS**（實測預檢回 400、無 `Access-Control-Allow-*`），瀏覽器與 WebView 都不能直接上傳。因此改為：`archiver.js` 把檔案切成 24 MiB 塊，逐塊 `POST /git/blobs`（base64，每塊最多重試 3 次）→ `POST /dispatches`（`event_type: papa-archive`，payload 含 tag/title/asset/size/slides/source/blobs[sha]）→ 輪詢 `GET /releases/tags/{tag}`（最久 10 分鐘）。`.github/workflows/archive-deck.yml` 收到事件後驗證 payload（tag、檔名、sha 格式、大小）、用 API 下載各 blob 接成 `.pptx`、核對大小與 `unzip -t`，再 `gh release create --latest=false`。**workflow 必須已在 main 上才會被觸發**。blob 無分支／commit，建立後未被引用，會留在 repo 直到 GitHub 垃圾回收。
+- 金鑰需要 Contents: Read and write（blob 與 dispatch 都用這個權限）。
+- 手動備援：直接在 GitHub 網頁 Releases 建立 tag 為 `deck-…`、已發佈（非草稿）的 Release 並拖入 `.pptx`，歸檔頁（快取約 1 分鐘）會自動列出。
+- 檔案：`js/config.js`（owner/repo）、`js/archiver.js`（UMD，GitHub API）、`js/tokenui.js`（管理者設定視窗，兩頁共用）、`js/archive.js`＋`archive.html`＋`css/archive.css`（歸檔頁，含 CSP）；`app.js` 的 `deliver(blob, fileName, slideCount)` 加「☁️ 上傳歸檔」；`NativeFilesPlugin.openUrl` 供 App 內開啟下載連結（僅 https）。
+- 驗證：Chromium＋Playwright（攔截 GitHub API）通過：訪客清單／搜尋／XSS／下載、金鑰驗證、管理者上傳與刪除、製作頁上傳與無金鑰引導；`archiver.js` 單元測試通過。
+- 驗證：Chromium＋Playwright（攔截 GitHub API）通過：訪客清單／搜尋／XSS／下載、金鑰驗證、管理者上傳（分塊→dispatch→輪詢）與刪除、製作頁上傳與無金鑰引導；`archiver.js` 單元測試（分塊、重試、逾時）通過；workflow 腳本在 bash＋jq（stub curl/gh）下通過（正常組裝、特殊字元標題、惡意 tag/檔名/sha 被拒、大小不符、非 zip）。
+- ⚠️ **尚未用真實 GitHub 端到端驗證**：repo 公開＋workflow 在 main 上後，用金鑰實測（小檔、再 ~500MB）：blob API 對 ~32MB 請求的接受度與速度、secondary rate limit、Actions 組裝時間、下載連結免登入。APK 編譯與手機實測也未驗證。
+
 ### 4.3 原生外掛 `NativeFiles`
 
 | 方法 | 說明 |
@@ -144,6 +155,7 @@ Streamlit_PPT/
 | `clearCache()` | 刪除 `cacheDir/picked` |
 | `saveBegin` / `saveAppend` / `saveFinish` | API 29 以上存到 MediaStore 的 `Download/PapaPPT/`；API 28 以下存到 `getExternalFilesDir(DOWNLOADS)` 並透過 FileProvider 分享。回傳 `{uri, location}` |
 | `openFile({uri})` | `ACTION_VIEW`；手機上沒有能開 PPT 的 App 時，提示安裝 PowerPoint |
+| `openUrl({url})` | `ACTION_VIEW` 開啟 https 網址（歸檔頁下載連結用） |
 | `shareFile({uri})` | `ACTION_SEND`，跳出分享選單 |
 
 ### 4.4 `patch-android.sh`
@@ -187,6 +199,7 @@ Streamlit_PPT/
 ## 6. TODO
 
 ### P0
+- [ ] **歸檔功能真實驗證**：repo 改 Public、Pages Source 設為 GitHub Actions、把 `archive-deck.yml` 合併到 main；用 Fine-grained token 實測上傳（小檔、再 ~500MB），確認 Actions 組裝成功與免登入下載
 - [ ] 使用者把 repo 設為 Public（待確認）→ 在 Settings → Pages 把 Source 設為 GitHub Actions → push
 - [ ] 確認兩個 workflow 都成功；取得 Pages 網址（預期為 `https://kaotuz.github.io/Streamlit_PPT/`）
 - [ ] APK 建置失敗時，優先檢查：
@@ -234,4 +247,4 @@ Streamlit_PPT/
 - 部分 HEVC 編碼的 MP4 無法預覽
 - 不支援 HEIC
 - APK 是 debug 簽章
-- 所有處理都在本機進行，不會上傳任何檔案
+- 照片與影片的處理都在本機進行；只有使用者手動按「☁️ 上傳歸檔」才會把做好的 PPT 上傳到 GitHub Release（公開）

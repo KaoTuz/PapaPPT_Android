@@ -943,7 +943,7 @@
           else if (p.phase === 'zip') busy('正在產生 PPT 檔…', 60 + p.percent * (isNative ? 0.2 : 0.4), Math.round(p.percent) + '%');
         }
       });
-      await deliver(blob, fileName);
+      await deliver(blob, fileName, items.length + 1);
     } catch (e) {
       unbusy();
       alert('製作失敗：' + (e && e.message ? e.message : e) + '\n\n若影片很大，可以分批製作。');
@@ -975,7 +975,7 @@
           else if (p.phase === 'zip') busy('正在產生 PPT 檔…', 60 + p.percent * (isNative ? 0.2 : 0.4), Math.round(p.percent) + '%');
         }
       });
-      await deliver(blob, fileName);
+      await deliver(blob, fileName, items.length);
     } catch (e) {
       unbusy();
       alert('製作失敗：' + (e && e.message ? e.message : e) + '\n\n原簡報檔案不會被改動；若影片很大，可以分批製作。');
@@ -1008,7 +1008,7 @@
     } finally { URL.revokeObjectURL(url); }
   }
 
-  async function deliver(blob, fileName) {
+  async function deliver(blob, fileName, slideCount) {
     var size = fmtSize(blob.size);
     var btns = $('resultBtns');
     btns.innerHTML = '';
@@ -1043,6 +1043,9 @@
         NativeFiles.shareFile({ uri: r.uri }).catch(function (e) { alert(e.message || e); });
       });
     }
+    var archiveBtn = addBtn('☁️ 上傳歸檔', function () {
+      archiveUpload(blob, fileName, slideCount, archiveBtn);
+    });
     $('result').hidden = false;
     $('result').scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
@@ -1052,6 +1055,45 @@
     if (main) b.className = 'main';
     b.addEventListener('click', fn);
     $('resultBtns').appendChild(b);
+    return b;
+  }
+
+  // ───────── 上傳歸檔（GitHub Release） ─────────
+  var archiveApi = window.PapaArchiver && window.PAPA_ARCHIVE ? PapaArchiver.create(window.PAPA_ARCHIVE) : null;
+  async function archiveUpload(blob, fileName, slideCount, btn) {
+    if (!archiveApi) return;
+    if (!PapaArchiver.getToken()) {
+      toast('請先設定管理者金鑰，設定好再按一次「上傳歸檔」');
+      PapaTokenUI.open(archiveApi);
+      return;
+    }
+    if (!confirm('歸檔是公開的，任何人都能下載這份投影片。\n確定要上傳嗎？')) return;
+    btn.disabled = true;
+    try {
+      busy('正在上傳歸檔…', 0, '0%');
+      var deck = await archiveApi.uploadDeck({
+        token: PapaArchiver.getToken(), blob: blob, title: fileName.replace(/\.pptx$/i, ''),
+        slides: slideCount, source: 'papa',
+        onPhase: function () { busy('已傳到 GitHub，正在組裝成下載檔…', 100, '約 1～3 分鐘，請不要關閉'); },
+        onProgress: function (done, total) {
+          busy('正在上傳歸檔…請不要關閉', done / total * 100, Math.round(done / total * 100) + '%（' + fmtSize(done) + ' / ' + fmtSize(total) + '）');
+        }
+      });
+      unbusy();
+      btn.textContent = '✅ 已歸檔';
+      sessionStorage.removeItem('papa.archive.cache');
+      $('resultText').textContent += ' 已上傳歸檔。';
+      addBtn('📚 查看歸檔頁', function () { location.href = 'archive.html'; });
+      addBtn('🔗 複製下載連結', function () {
+        navigator.clipboard.writeText(deck.downloadUrl).then(
+          function () { toast('已複製下載連結'); },
+          function () { prompt('請複製下載連結：', deck.downloadUrl); });
+      });
+    } catch (e) {
+      unbusy();
+      btn.disabled = false;
+      alert('上傳歸檔失敗：' + e.message + '\n\n投影片檔案已另外存好，可以稍後再試。');
+    }
   }
   function hideResult() { $('result').hidden = true; }
 
