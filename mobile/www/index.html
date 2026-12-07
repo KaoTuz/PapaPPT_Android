@@ -35,11 +35,16 @@
           <span><b>ZIP 壓縮檔</b><small>壓縮檔裡的照片和影片全部加入</small></span>
         </button>
       </div>
+      <button type="button" class="pick pick-base" id="btnPptx">
+        <span class="pick-ico" aria-hidden="true">📂</span>
+        <span><b>開啟既有 PPT，繼續加入照片／影片</b><small>選一份做好的 .pptx，再決定新內容放在第幾張</small></span>
+      </button>
       <label class="check"><input type="checkbox" id="chkSub"> 選資料夾時，也加入「子資料夾」裡的檔案</label>
       <p class="hint">支援：JPG、PNG、GIF、BMP、WEBP 照片，MP4 影片。再按一次可以繼續加入更多。</p>
       <input type="file" id="inFiles" accept="image/jpeg,image/png,image/gif,image/bmp,image/webp,video/mp4,.jpg,.jpeg,.png,.gif,.bmp,.webp,.mp4" multiple hidden>
       <input type="file" id="inFolder" webkitdirectory directory multiple hidden>
       <input type="file" id="inZip" accept=".zip,application/zip" hidden>
+      <input type="file" id="inPptx" accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" hidden>
     </section>
 
     <!-- 步驟 2 -->
@@ -54,6 +59,25 @@
           <button type="button" class="tb danger" id="clearAll">全部清除</button>
         </div>
       </div>
+      <div class="basebar" id="baseBar" hidden>
+        <div class="base-info">
+          <b>📂 原簡報：<span id="baseName"></span></b>
+          <small id="baseMeta"></small>
+        </div>
+        <button type="button" class="tb danger" id="baseRemove">不用原簡報了</button>
+      </div>
+      <div class="insertbar" id="insertBar" hidden>
+        <b>新加入的照片／影片要放在哪裡？</b>
+        <div class="insert-row">
+          <select id="insertMode" aria-label="新內容的位置">
+            <option value="end">最後面</option>
+            <option value="front">最前面</option>
+            <option value="after">第幾張之後</option>
+          </select>
+          <span id="insertAfterWrap" hidden>第 <input type="number" id="insertAfter" min="1" step="1" inputmode="numeric" aria-label="第幾張之後"> 張之後</span>
+        </div>
+        <p class="hint" id="insertHint"></p>
+      </div>
       <div class="review-settings" aria-label="投影片輸出設定">
         <label class="field field-wide">
           <span>輸出檔名</span>
@@ -62,7 +86,7 @@
             <span>.pptx</span>
           </span>
         </label>
-        <label class="field field-wide">
+        <label class="field field-wide" id="coverTitleField">
           <span>首頁標題</span>
           <input type="text" id="coverTitle" maxlength="80" autocomplete="off">
         </label>
@@ -74,6 +98,7 @@
       <div class="grid" id="grid"></div>
       <div class="add-more-menu" id="addMoreMenu" hidden>
         <b>繼續加入照片或影片</b>
+        <p class="hint strong" id="addMoreWhere" hidden></p>
         <div class="add-more-actions">
           <button type="button" id="addMoreFolder">📁 選擇資料夾</button>
           <button type="button" id="addMoreFiles">🖼️ 選擇照片／影片</button>
@@ -112,6 +137,7 @@
         <button type="button" id="mNext">往後一張 ▶</button>
         <button type="button" id="mLast">移到最後 ⏭</button>
       </div>
+      <button type="button" class="wide" id="mInsert">➕ 在這一張之後加入新照片／影片</button>
       <button type="button" class="danger wide" id="mDel">🗑 刪除這一張</button>
     </div>
   </div>
@@ -130,6 +156,7 @@
 
   <script src="lib/jszip.min.js"></script>
   <script src="lib/pptxgen.bundle.js"></script>
+  <script src="js/pptxinput.js"></script>
   <script src="js/pptbuilder.js"></script>
   <script src="js/app.js"></script>
 </body>

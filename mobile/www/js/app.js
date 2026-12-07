@@ -20,7 +20,9 @@
     items: [], seq: 0, lastDeleted: null, downloadUrl: null,
     coverTitle: dateStr(initialNow),
     outputBase: 'PPT_' + dateStr(initialNow, true),
-    thumbnailSize: 160
+    thumbnailSize: 160,
+    base: null,                          // 開啟的既有簡報 { name, blob, zip, renderer, info }
+    insert: { mode: 'end', after: 1 }    // 新內容的插入位置（只在有既有簡報時使用）
   };
   var $ = function (id) { return document.getElementById(id); };
   var grid = $('grid');
@@ -138,7 +140,7 @@
       return;
     }
     hideResult();
-    var added = 0, failed = 0;
+    var added = 0, failed = 0, fresh = [];
     for (var i = 0; i < sources.length; i++) {
       var s = sources[i];
       busy('正在讀取檔案…', (i / sources.length) * 100, (i + 1) + ' / ' + sources.length + '　' + s.name);
@@ -150,18 +152,28 @@
       };
       try {
         if (it.kind === 'image') await analyzeImage(it); else await analyzeVideo(it);
-        state.items.push(it);
+        fresh.push(it);
         added++;
       } catch (e) { failed++; }
       if (i % 5 === 4) await sleep(0);
     }
     unbusy();
+    var pos = state.base ? insertIndex() : state.items.length;
+    Array.prototype.splice.apply(state.items, [pos, 0].concat(fresh));
+    var where = '';
+    if (state.base && added) {
+      where = '，放在第 ' + (pos + 1) + (added > 1 ? '～' + (pos + added) : '') + ' 張';
+      if (state.insert.mode !== 'end') state.insert = { mode: 'after', after: pos + added };
+    }
     render();
-    var msg = '已加入 ' + added + ' 個檔案';
+    var msg = '已加入 ' + added + ' 個檔案' + where;
     if (failed) msg += '，' + failed + ' 個無法讀取';
     if (skipped) msg += '，略過 ' + skipped + ' 個不支援的檔案';
     toast(msg);
-    if (added) $('step2').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (added) {
+      var target = state.base && fresh[0] && fresh[0].el ? fresh[0].el : $('step2');
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
   }
 
   async function analyzeImage(it) {
@@ -275,6 +287,7 @@
   $('inZip').addEventListener('change', async function (e) {
     var file = e.target.files && e.target.files[0];
     if (!file) return;
+    if (/\.pptx$/i.test(file.name)) { loadBase(file); return; }
     busy('正在解壓縮…', 0, file.name);
     try {
       var zip = await JSZip.loadAsync(file, { decodeFileName: decodeZipName });
@@ -301,6 +314,124 @@
     catch (e) { try { return new TextDecoder('big5').decode(bytes); } catch (e2) { return new TextDecoder().decode(bytes); } }
   }
 
+  // ───────── 開啟既有 PPT ─────────
+  $('btnPptx').addEventListener('click', function () { $('inPptx').value = ''; $('inPptx').click(); });
+  $('inPptx').addEventListener('change', function (e) {
+    var file = e.target.files && e.target.files[0];
+    if (file) loadBase(file);
+  });
+
+  async function getBaseZip() {
+    if (!state.base.zip) {
+      state.base.zip = await JSZip.loadAsync(state.base.blob);
+      state.base.renderer = null;
+    }
+    return state.base.zip;
+  }
+  async function getRenderer() {
+    var zip = await getBaseZip();
+    if (!state.base.renderer) state.base.renderer = PapaPptxInput.createRenderer(zip, state.base.info);
+    return state.base.renderer;
+  }
+  function dropBaseItems() {
+    state.items = state.items.filter(function (it) {
+      if (it.kind !== 'slide') return true;
+      freeItem(it);
+      if (it.el) it.el.remove();
+      return false;
+    });
+    state.lastDeleted = null;
+    state.base = null;
+  }
+
+  async function loadBase(file) {
+    if (!/\.pptx$/i.test(file.name)) {
+      alert('只能開啟 .pptx 檔案。\n舊版的 .ppt 請先用 PowerPoint 另存成 .pptx。');
+      return;
+    }
+    if (state.base && !confirm('已經開啟了「' + state.base.name + '」。\n要換成「' + file.name + '」嗎？\n（舊簡報的投影片會從清單移除，新加入的照片／影片會保留）')) return;
+    busy('正在讀取簡報…', 0, file.name);
+    var slideItems = [];
+    try {
+      var zip;
+      try { zip = await JSZip.loadAsync(file); }
+      catch (err) { throw new Error('無法開啟這個檔案。請確認它是 .pptx（沒有設定密碼）。'); }
+      var info = await PapaPptxInput.parsePresentation(zip);
+      if (!info.slides.length) throw new Error('這份簡報裡沒有投影片。');
+      var renderer = PapaPptxInput.createRenderer(zip, info);
+      for (var i = 0; i < info.slides.length; i++) {
+        busy('正在產生每一頁的縮圖…', (i / info.slides.length) * 100, (i + 1) + ' / ' + info.slides.length);
+        var res = await renderer.render(info.slides[i].path, 360);
+        var thumb = await canvasToBlob(res.canvas, 'image/jpeg', 0.8);
+        res.canvas.width = res.canvas.height = 0;
+        var title = (res.title || '').replace(/\s+/g, ' ').slice(0, 24);
+        var label = '原第 ' + (i + 1) + ' 頁' + (title ? '：' + title : '');
+        slideItems.push({
+          id: ++state.seq, kind: 'slide', name: label, relPath: label, ext: '', mtime: 0, w: info.widthIn, h: info.heightIn,
+          slide: { path: info.slides[i].path }, hasVideo: res.video, thumbUrl: URL.createObjectURL(thumb)
+        });
+        if (i % 3 === 2) await sleep(0);
+      }
+      hideResult();
+      var keepNew = state.items.filter(function (it) { return it.kind !== 'slide'; });
+      dropBaseItems();
+      state.base = { name: file.name, blob: file, zip: zip, renderer: renderer, info: info };
+      state.items = slideItems.concat(keepNew);
+      state.insert = { mode: 'end', after: state.items.length };
+      var baseName0 = file.name.replace(/\.pptx$/i, '');
+      $('outputName').value = normalizedOutputBase(baseName0 + '_加入內容');
+      unbusy();
+      render();
+      toast('已載入「' + file.name + '」共 ' + info.slides.length + ' 頁');
+      $('step2').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (e) {
+      slideItems.forEach(freeItem);
+      unbusy();
+      alert('讀取簡報失敗：' + (e && e.message ? e.message : e));
+    }
+  }
+
+  $('baseRemove').addEventListener('click', function () {
+    if (!state.base || !confirm('不使用「' + state.base.name + '」了嗎？\n原簡報的投影片會從清單移除（新加入的照片／影片會保留）。')) return;
+    dropBaseItems();
+    hideResult(); render();
+  });
+
+  // 新內容的插入位置
+  function insertIndex() {
+    var n = state.items.length, m = state.insert.mode;
+    if (m === 'front') return 0;
+    if (m === 'after') return Math.max(0, Math.min(n, Math.floor(Number(state.insert.after) || 0)));
+    return n;
+  }
+  function insertHintText() {
+    var n = state.items.length, pos = insertIndex();
+    if (state.insert.mode === 'end') return '新內容會接在最後面（第 ' + (n + 1) + ' 張起）。';
+    if (pos === 0) return '新內容會放在最前面（第 1 張起），原本的第 1 張會往後移。';
+    return '新內容會放在第 ' + pos + ' 張後面（第 ' + (pos + 1) + ' 張起）。';
+  }
+  function syncInsertUi() {
+    var n = state.items.length;
+    if (state.insert.mode === 'after') state.insert.after = Math.max(1, Math.min(n || 1, Math.floor(Number(state.insert.after) || 1)));
+    $('insertMode').value = state.insert.mode;
+    $('insertAfterWrap').hidden = state.insert.mode !== 'after';
+    $('insertAfter').max = n;
+    if (document.activeElement !== $('insertAfter')) $('insertAfter').value = state.insert.after;
+    $('insertHint').textContent = insertHintText();
+    $('addMoreWhere').hidden = !state.base;
+    $('addMoreWhere').textContent = state.base ? insertHintText() : '';
+  }
+  $('insertMode').addEventListener('change', function (e) {
+    state.insert.mode = e.target.value;
+    if (state.insert.mode === 'after' && !(state.insert.after >= 1)) state.insert.after = 1;
+    syncInsertUi();
+  });
+  $('insertAfter').addEventListener('input', function (e) {
+    var v = Math.floor(Number(e.target.value));
+    if (v >= 1) { state.insert.after = Math.min(v, state.items.length); $('insertHint').textContent = insertHintText(); $('addMoreWhere').textContent = insertHintText(); }
+  });
+  $('insertAfter').addEventListener('change', syncInsertUi);
+
   // ───────── 縮圖清單 ─────────
   var coverTile = (function () {
     var el = document.createElement('div');
@@ -322,7 +453,7 @@
 
   function makeTile(it) {
     var el = document.createElement('div');
-    el.className = 'tile' + (it.kind === 'video' ? ' video' : '');
+    el.className = 'tile' + (it.kind === 'video' ? ' video' : '') + (it.kind === 'slide' ? ' slide' + (it.hasVideo ? ' has-video' : '') : '');
     el.dataset.id = it.id;
     el.setAttribute('role', 'button');
     el.setAttribute('tabindex', '0');
@@ -341,6 +472,10 @@
       var vb = document.createElement('span'); vb.className = 'vbadge';
       vb.textContent = '▶ ' + (fmtDur(it.duration) || '影片');
       thumb.appendChild(vb);
+    } else if (it.kind === 'slide') {
+      var ob = document.createElement('span'); ob.className = 'obadge';
+      ob.textContent = it.hasVideo ? '▶ 原有影片頁' : '原有';
+      thumb.appendChild(ob);
     }
     var del = document.createElement('button');
     del.type = 'button'; del.className = 'tdel'; del.textContent = '✕';
@@ -353,21 +488,38 @@
   }
 
   function render() {
-    var n = state.items.length;
-    $('step2').hidden = n === 0;
+    var n = state.items.length, base = !!state.base;
+    $('step2').hidden = n === 0 && !base;
     $('makeBar').hidden = n === 0;
-    coverTile.querySelector('.ct').textContent = currentCoverTitle();
-    if (grid.firstChild !== coverTile) grid.insertBefore(coverTile, grid.firstChild);
+    $('baseBar').hidden = !base;
+    $('insertBar').hidden = !base;
+    $('coverTitleField').hidden = base;
+    if (base) {
+      $('baseName').textContent = state.base.name;
+      $('baseMeta').textContent = '共 ' + state.base.info.slides.length + ' 頁，' + state.base.info.widthIn.toFixed(2) + ' × ' + state.base.info.heightIn.toFixed(2) + ' 吋。原有的投影片會原樣保留，可以拖拉換位置或刪除。';
+      if (coverTile.parentNode) coverTile.parentNode.removeChild(coverTile);
+    } else {
+      coverTile.querySelector('.ct').textContent = currentCoverTitle();
+      if (grid.firstChild !== coverTile) grid.insertBefore(coverTile, grid.firstChild);
+    }
     state.items.forEach(function (it, i) {
       var el = it.el || makeTile(it);
       grid.appendChild(el);
+      el.classList.toggle('new', base && it.kind !== 'slide');
       el.querySelector('.num').textContent = i + 1;
       el.setAttribute('aria-label', '第 ' + (i + 1) + ' 張：' + it.name);
     });
     grid.appendChild(addMoreTile);
+    var slides = state.items.filter(function (x) { return x.kind === 'slide'; }).length;
     var imgs = state.items.filter(function (x) { return x.kind === 'image'; }).length;
-    $('countText').textContent = '共 ' + n + ' 個（照片 ' + imgs + '、影片 ' + (n - imgs) + '）';
-    $('makeText').textContent = '製作投影片（共 ' + (n + 1) + ' 頁，含首頁）';
+    if (base) {
+      $('countText').textContent = '共 ' + n + ' 頁（原有 ' + slides + '、新增照片 ' + imgs + '、新增影片 ' + (n - slides - imgs) + '）';
+      $('makeText').textContent = '製作投影片（共 ' + n + ' 頁）';
+    } else {
+      $('countText').textContent = '共 ' + n + ' 個（照片 ' + imgs + '、影片 ' + (n - imgs) + '）';
+      $('makeText').textContent = '製作投影片（共 ' + (n + 1) + ' 頁，含首頁）';
+    }
+    syncInsertUi();
   }
   function renumber() {
     var i = 0;
@@ -412,18 +564,26 @@
     if (!$('addMoreMenu').hidden && !e.target.closest('#addMoreMenu') && !e.target.closest('.add-more')) closeAddMoreMenu();
   });
 
+  // 排序只動「新加入」的項目；原簡報的投影片維持原位置
+  function sortNew(cmp) {
+    var sorted = state.items.filter(function (x) { return x.kind !== 'slide'; }).sort(cmp), k = 0;
+    state.items = state.items.map(function (x) { return x.kind === 'slide' ? x : sorted[k++]; });
+  }
   $('sortName').addEventListener('click', function () {
-    state.items.sort(function (a, b) { return collator.compare(a.relPath, b.relPath); });
-    render(); toast('已依檔名排序（1、2、…10）');
+    sortNew(function (a, b) { return collator.compare(a.relPath, b.relPath); });
+    render(); toast('已依檔名排序（1、2、…10）' + (state.base ? '，原簡報的投影片位置不變' : ''));
   });
   $('sortTime').addEventListener('click', function () {
-    state.items.sort(function (a, b) { return (a.mtime - b.mtime) || collator.compare(a.relPath, b.relPath); });
-    render(); toast('已依時間排序（舊 → 新）');
+    sortNew(function (a, b) { return (a.mtime - b.mtime) || collator.compare(a.relPath, b.relPath); });
+    render(); toast('已依時間排序（舊 → 新）' + (state.base ? '，原簡報的投影片位置不變' : ''));
   });
   $('clearAll').addEventListener('click', function () {
-    if (!confirm('確定要清除全部 ' + state.items.length + ' 個檔案嗎？')) return;
+    var msg = state.base
+      ? '確定要全部清除嗎？\n包含原簡報「' + state.base.name + '」的 ' + state.items.length + ' 頁和新加入的內容。'
+      : '確定要清除全部 ' + state.items.length + ' 個檔案嗎？';
+    if (!confirm(msg)) return;
     state.items.forEach(function (it) { freeItem(it); if (it.el) it.el.remove(); });
-    state.items = []; state.lastDeleted = null;
+    state.items = []; state.lastDeleted = null; state.base = null;
     hideResult(); render();
     if (NativeFiles) NativeFiles.clearCache().catch(function () {});
   });
@@ -553,34 +713,59 @@
   window.addEventListener('mouseup', function () { mouseDown = null; if (drag) endDrag(); });
 
   // ───────── 放大預覽視窗 ─────────
-  var modalItem = null, modalUrl = null;
+  var modalItem = null, modalUrl = null, modalToken = 0;
   function openModal(it) {
     modalItem = it;
+    var token = ++modalToken;
     var box = $('mMedia');
     box.innerHTML = '';
-    if (modalUrl) URL.revokeObjectURL(modalUrl);
-    modalUrl = URL.createObjectURL(it.blob);
-    if (it.kind === 'video') {
-      box.className = 'modal-media';
-      var v = document.createElement('video');
-      v.src = modalUrl; v.controls = true; v.playsInline = true; v.preload = 'metadata';
-      box.appendChild(v);
+    if (modalUrl) { URL.revokeObjectURL(modalUrl); modalUrl = null; }
+    if (it.kind === 'slide') {
+      box.className = 'modal-media img slide';
+      box.textContent = '讀取中…';
+      showSlidePreview(it, token);
+      $('mName').textContent = it.name + '（原簡報的投影片，製作時原樣保留）' + (it.hasVideo ? '　此頁含影片，請在 PowerPoint 播放' : '');
     } else {
-      box.className = 'modal-media img';
-      var img = document.createElement('img'); img.src = modalUrl; img.alt = it.name;
-      box.appendChild(img);
+      modalUrl = URL.createObjectURL(it.blob);
+      if (it.kind === 'video') {
+        box.className = 'modal-media';
+        var v = document.createElement('video');
+        v.src = modalUrl; v.controls = true; v.playsInline = true; v.preload = 'metadata';
+        box.appendChild(v);
+      } else {
+        box.className = 'modal-media img';
+        var img = document.createElement('img'); img.src = modalUrl; img.alt = it.name;
+        box.appendChild(img);
+      }
+      $('mName').textContent = it.relPath + (it.noPreview ? '（此影片手機無法預覽，仍會放進投影片）' : '');
     }
-    $('mName').textContent = it.relPath + (it.noPreview ? '（此影片手機無法預覽，仍會放進投影片）' : '');
+    $('mInsert').hidden = !state.base;
     updateModalPos();
     $('modal').hidden = false;
   }
+  async function showSlidePreview(it, token) {
+    try {
+      var renderer = await getRenderer();
+      var res = await renderer.render(it.slide.path, 1280);
+      var blob = await canvasToBlob(res.canvas, 'image/jpeg', 0.88);
+      res.canvas.width = res.canvas.height = 0;
+      if (token !== modalToken || modalItem !== it) return;
+      modalUrl = URL.createObjectURL(blob);
+      var img = document.createElement('img'); img.src = modalUrl; img.alt = it.name;
+      $('mMedia').innerHTML = '';
+      $('mMedia').appendChild(img);
+    } catch (e) {
+      if (token === modalToken) $('mMedia').textContent = '無法顯示這一頁的預覽';
+    }
+  }
   function updateModalPos() {
     var i = state.items.indexOf(modalItem), n = state.items.length;
-    $('mTitle').textContent = '第 ' + (i + 1) + ' / ' + n + ' 張' + (modalItem.kind === 'video' ? '（影片）' : '');
+    $('mTitle').textContent = '第 ' + (i + 1) + ' / ' + n + ' 張' + (modalItem.kind === 'video' ? '（影片）' : (modalItem.kind === 'slide' ? '（原簡報）' : ''));
     $('mFirst').disabled = $('mPrev').disabled = i <= 0;
     $('mLast').disabled = $('mNext').disabled = i >= n - 1;
   }
   function closeModal() {
+    modalToken++;
     $('modal').hidden = true;
     $('mMedia').innerHTML = '';
     if (modalUrl) { URL.revokeObjectURL(modalUrl); modalUrl = null; }
@@ -602,12 +787,24 @@
   $('mNext').addEventListener('click', function () { moveTo(state.items.indexOf(modalItem) + 1); });
   $('mLast').addEventListener('click', function () { moveTo(state.items.length - 1); });
   $('mDel').addEventListener('click', function () { var it = modalItem; closeModal(); removeItem(it); });
+  $('mInsert').addEventListener('click', function () {
+    var idx = state.items.indexOf(modalItem);
+    if (idx < 0) return;
+    closeModal();
+    state.insert = { mode: 'after', after: idx + 1 };
+    syncInsertUi();
+    $('addMoreMenu').hidden = false;
+    addMoreTile.setAttribute('aria-expanded', 'true');
+    $('addMoreMenu').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    toast(insertHintText());
+  });
 
   // ───────── 製作投影片 ─────────
   $('btnMake').addEventListener('click', makePpt);
 
   async function makePpt() {
     if (!state.items.length) return;
+    if (state.base) return makeMergedPpt();
     var outputBase = normalizedOutputBase($('outputName').value);
     $('outputName').value = outputBase;
     var fileName = outputBase + '.pptx';
@@ -632,6 +829,38 @@
     } catch (e) {
       unbusy();
       alert('製作失敗：' + (e && e.message ? e.message : e) + '\n\n若影片很大，可以分批製作。');
+    }
+  }
+
+  // 有既有簡報：原有投影片原樣保留，只把新內容插進去
+  async function makeMergedPpt() {
+    var outputBase = normalizedOutputBase($('outputName').value);
+    $('outputName').value = outputBase;
+    var fileName = outputBase + '.pptx';
+    var items = state.items.slice();
+    try {
+      var order = [];
+      for (var i = 0; i < items.length; i++) {
+        busy('正在準備素材…', (i / items.length) * 20, (i + 1) + ' / ' + items.length);
+        order.push(items[i].kind === 'slide' ? { path: items[i].slide.path } : { item: await toBuildItem(items[i]) });
+        await sleep(0);
+      }
+      busy('正在讀取原簡報…', 20);
+      var zip = await getBaseZip();
+      // 合併會直接修改這份資料，完成後下次需要時再重新載入
+      state.base.zip = null; state.base.renderer = null;
+      var blob = await PapaPptBuilder.mergeInto({
+        PptxGenJS: window.PptxGenJS, JSZip: window.JSZip, baseZip: zip, order: order, outputType: 'blob',
+        onProgress: function (p) {
+          if (p.phase === 'layout') busy('正在排版新增的投影片…', 22);
+          else if (p.phase === 'media') busy('正在放入照片與影片…', 22 + (p.done / p.total) * 38, p.done + ' / ' + p.total);
+          else if (p.phase === 'zip') busy('正在產生 PPT 檔…', 60 + p.percent * (isNative ? 0.2 : 0.4), Math.round(p.percent) + '%');
+        }
+      });
+      await deliver(blob, fileName);
+    } catch (e) {
+      unbusy();
+      alert('製作失敗：' + (e && e.message ? e.message : e) + '\n\n原簡報檔案不會被改動；若影片很大，可以分批製作。');
     }
   }
 

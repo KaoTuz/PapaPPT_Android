@@ -69,7 +69,8 @@ Streamlit_PPT/
 │  ├─ www/                   純前端（瀏覽器、Pages、App 共用同一份）
 │  │  ├─ index.html、css/style.css、img/icon.png
 │  │  ├─ js/app.js           UI、匯入、縮圖、拖拉、預覽、製作、儲存
-│  │  ├─ js/pptbuilder.js    產生 PPTX（UMD 格式，可在 Node 測試）
+│  │  ├─ js/pptxinput.js    讀取既有 PPTX、離線縮圖繪製
+│  │  ├─ js/pptbuilder.js    產生 PPTX／合併到既有簡報（UMD 格式，可在 Node 測試）
 │  │  └─ lib/pptxgen.bundle.js（PptxGenJS 4.0.0）、lib/jszip.min.js（3.10.2）
 │  ├─ android-src/           MainActivity.java、NativeFilesPlugin.java、icons/mipmap-*/
 │  └─ scripts/patch-android.sh
@@ -118,6 +119,20 @@ Streamlit_PPT/
   - 瀏覽器：`<a download>` 下載
   - App：每段 1.5MB 的 base64，依序呼叫 `saveBegin`、`saveAppend`、`saveFinish`，再提供開啟和分享
 
+### 4.2b 開啟既有 PPT（新增）
+- 需求：使用者可上傳既有 .pptx，每頁顯示縮圖，再加入照片／影片，指定放在第幾張；另存新檔，不覆蓋原檔。已確認：原有頁可重排也可刪除；不另加首頁；插入方式為「拖拉＋第 N 張之後」。
+- **`js/pptxinput.js`**（UMD，解析部分在 Node 也能跑）
+  - `parsePresentation(zip)`：字串／正規式解析（非 DOMParser），取出投影片順序（sldIdLst）、尺寸（sldSz）、各頁路徑
+  - `createRenderer(zip, size).render(slidePath, width)`：瀏覽器 canvas 繪製示意縮圖。支援背景（純色／圖片，含版面配置／母片繼承）、`p:pic`（含裁切、旋轉、翻轉）、色塊、文字（簡單換行）、群組座標轉換、預留位置位置繼承；表格／圖表以灰色方塊代替；含 `a:videoFile` 的頁面標示為影片頁
+- **`pptbuilder.js` 的 `mergeInto({baseZip, order, ...})`**
+  - `order`：最終順序，`{path}` 代表原簡報的投影片、`{item}` 代表新內容
+  - 新頁先用 PptxGenJS 以**原簡報尺寸**排版（圖片頁明確設白底；影片頁黑底），再把 slide／rels／媒體搬進原簡報 zip：媒體改名為 `ppt/media/papa_new_N.*`（會避開已存在的檔名，所以可重複編輯同一份）、rId 用 `rIdPapaN`（同樣避開已存在）、版面配置改指向原簡報的空白版面（`type="blank"`，沒有則挑佔位最少的）、捨棄 notesSlide、新頁加上 `showMasterSp="0"`
+  - 更新 `[Content_Types].xml`、`presentation.xml.rels`、`presentation.xml` 的 `sldIdLst`（原頁保留原 id；新頁 id 從最大值＋1）、`custShowLst`（移除被刪頁的參照）、章節 `p14:sectionLst`（新頁歸入前一頁的章節；重排後章節依序單調）、`docProps/app.xml` 的 `<Slides>`
+  - 刪除頁：移除關聯後，用「可到達部件」差集清掉不再被引用的部件（備忘稿、圖片、影片…），原有未刪除的部件位元組不變
+  - **`baseZip` 會被直接修改**：`app.js` 的 `makeMergedPpt` 在呼叫前把 `state.base.zip` 設為 null，之後需要時由 `getBaseZip()` 重新用原檔載入
+- **`app.js`**：`state.base`／`state.insert`；清單項目新增 `kind:'slide'`；有原簡報時隱藏首頁磚與首頁標題欄位；依檔名／時間排序只動新項目；清除全部會一併清掉原簡報；也可在「ZIP」入口丟 .pptx 自動轉為開啟既有 PPT
+- 驗證（Playwright＋Chromium＋python-pptx）：4:3／16:9 底稿、含章節＋自訂放映的底稿、用輸出檔再次編輯（含影片頁）、刪除＋重排、30 頁 4000×3000 照片底稿（載入約 6 秒），皆能用 python-pptx 開啟，且無重複 Id、無懸空關聯、Content Types 完整
+
 ### 4.3 原生外掛 `NativeFiles`
 
 | 方法 | 說明 |
@@ -158,6 +173,7 @@ Streamlit_PPT/
 | pptx skill 的 `validate.py` | ⚠️ 第一次通過；重建後出現 `notesMasterIdLst` 順序錯誤。這是 PptxGenJS 已知的輸出方式，pptx skill 文件說明 PowerPoint 可以正常開啟，**不要**手動調整順序。仍需用 PowerPoint 實際確認 |
 
 ### ⚠️ 尚未驗證
+- 「開啟既有 PPT」已在桌面 Chromium 實測，但**尚未在 Android WebView／手機實測**，也**尚未用 Microsoft PowerPoint 實際開啟合併後的檔案**（只用 python-pptx 與結構檢查）；已知限制：其他投影片以超連結跳到被刪除頁時不處理；縮圖對表格／圖表／SmartArt 為示意
 - GitHub Actions 的 APK 建置和 Pages 部署都**還沒實際跑過**
 - UI **沒有在任何瀏覽器實際操作過**（沙箱裡沒有可用的瀏覽器）
 - 原生外掛**還沒編譯過，也沒在手機上測試過**
